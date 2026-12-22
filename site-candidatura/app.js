@@ -20,6 +20,12 @@ function normaliza(o) {
     .map(i => ({ on: i.on !== false, ...Object.fromEntries(LISTAS[k].map(c => [c, txt(i[c])])) }));
   return d;
 }
+// Se o nome foi digitado todo em maiúsculas ou minúsculas, vira "Nome Sobrenome" (o PDF continua em maiúsculas)
+const nomeProprio = () => {
+  const n = dados.nome.trim().replace(/\s+/g, ' ');
+  if (n !== n.toLocaleUpperCase('pt-BR') && n !== n.toLocaleLowerCase('pt-BR')) return n;
+  return n.toLocaleLowerCase('pt-BR').split(' ').map((p, i) => i && /^(d[aeo]s?|e)$/.test(p) ? p : p.charAt(0).toLocaleUpperCase('pt-BR') + p.slice(1)).join(' ');
+};
 let dados = normaliza(), usuario = null, sb = null;
 
 /* ================= Acesso ================= */
@@ -126,6 +132,8 @@ async function abreApp() {
   dados = normaliza(data?.dados);
   $('enviar').hidden = !ENVIO_AUTOMATICO; $('avisoEnvio').hidden = ENVIO_AUTOMATICO;
   $('open').classList.toggle('main', !ENVIO_AUTOMATICO);
+  if (ENVIO_AUTOMATICO) document.querySelector('header p').textContent = 'Informe o e-mail e o cargo. A mensagem é montada sozinha e enviada com o currículo em anexo.';
+  if (ENVIO_AUTOMATICO) $('open').textContent = 'Abrir no meu e-mail (sem anexo)';
   if (ENVIO_AUTOMATICO) $('open').style.cssText = 'width:100%;margin-top:8px';
   editor(); render(); atualizaPdf();
   tela(dados.nome ? 'mail' : 'cv');
@@ -201,7 +209,7 @@ let pdf = null, versao = 0, gerando = Promise.resolve(), tPdf, desenhada = null;
 function atualizaPdf() { pdf = null; versao++; clearTimeout(tPdf); tPdf = setTimeout(() => { if (!$('telaCv').hidden) desenha(); }, 250); }
 function obtemPdf() {
   return gerando = gerando.catch(() => {}).then(async () => {
-    while (!pdf) { const v = versao, r = await gerarCurriculo(dados, cg()); if (v === versao) pdf = r; }
+    while (!pdf) { const v = versao, r = await gerarCurriculo({ ...dados, nome: nomeProprio() }, cg()); if (v === versao) pdf = r; }
     return pdf;
   });
 }
@@ -228,7 +236,7 @@ async function desenha() {
 document.querySelectorAll('.baixar').forEach(b => b.addEventListener('click', async () => {
   if (!dados.nome.trim()) { tela('cv'); alert('Preencha os dados do currículo antes de baixar.'); return; }
   if (!cg()) { if (!$('telaCv').hidden) $('cargo2').focus(); else { validate(); cargo.focus(); } $('avisoPdf').textContent = 'Informe o cargo pretendido.'; return; }
-  try { const r = await obtemPdf(); baixa(new Blob([r.bytes], { type: 'application/pdf' }), nomeArquivo(dados)); flash('Currículo baixado.'); }
+  try { const r = await obtemPdf(); baixa(new Blob([r.bytes], { type: 'application/pdf' }), nomeArquivo({ nome: nomeProprio() })); flash('Currículo baixado.'); }
   catch (e) { console.error(e); flash('Não foi possível gerar o PDF.'); }
 }));
 $('abaMail').onclick = () => tela('mail');
@@ -253,10 +261,10 @@ const fmtW=w=>{
 };
 const cg=()=>cargo.value.trim().split(/\s+/).map(fmtW).join(' ');
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const subject=()=>{const c=cg();if(!c)return'';if(!useName.checked)return c;return $('antes').checked?`${dados.nome.trim()} - ${c}`:`${c} - ${dados.nome.trim()}`};
+const subject=()=>{const c=cg();if(!c)return'';if(!useName.checked)return c;return $('antes').checked?`${nomeProprio()} - ${c}`:`${c} - ${nomeProprio()}`};
 const body=()=>`Olá, ${saud()}!
 
-Meu nome é ${dados.nome.trim().split(/\s+/)[0]||'[NOME]'} e manifesto meu interesse na vaga de ${cg()||'[CARGO INFORMADO]'}. Encaminho meu currículo em anexo para consideração.
+Meu nome é ${nomeProprio().split(' ')[0]||'[NOME]'} e manifesto meu interesse na vaga de ${cg()||'[CARGO INFORMADO]'}. Encaminho meu currículo em anexo para consideração.
 
 Coloco-me à disposição para uma entrevista, onde poderei apresentar melhor minhas experiências e habilidades.
 
@@ -266,7 +274,7 @@ const bodyHtml=()=>{const c=cg()||'[CARGO INFORMADO]',t=body(),i=t.indexOf('vaga
 const setTxt=(el,t,ph)=>{el.textContent=t||ph;el.classList.toggle('empty',!t)};
 function render(){
   pos.hidden=!useName.checked;
-  $('nomeHint').textContent=dados.nome.trim()?'Nome: '+dados.nome.trim():'Preencha seu nome em Meu currículo.';
+  $('nomeHint').textContent=dados.nome.trim()?'Nome: '+nomeProprio():'Preencha seu nome em Meu currículo.';
   setTxt($('pTo'),to.value.trim(),'Preencha o e-mail do destinatário');
   setTxt($('pSub'),subject(),'Preencha o cargo');
   $('pBody').innerHTML=bodyHtml();
@@ -311,15 +319,19 @@ $('enviar').addEventListener('click', async () => {
   if (!validate()) { (to.classList.contains('bad') ? to : cargo).focus(); return; }
   if (!dados.nome.trim()) { tela('cv'); return; }
   const para = to.value.trim(), assunto = subject(), texto = body(), html = '<div>' + bodyHtml().replace(/\n/g, '<br>') + '</div>';
-  if (!confirm(`Enviar a candidatura para ${para}?\n\nAssunto: ${assunto}\nAnexo: ${nomeArquivo(dados)}`)) return;
+  if (!confirm(`Enviar a candidatura para ${para}?\n\nAssunto: ${assunto}\nAnexo: ${nomeArquivo({ nome: nomeProprio() })}`)) return;
   const b = $('enviar'); b.disabled = true; b.textContent = 'ENVIANDO…';
   try {
     const r = await obtemPdf();
     let bin = ''; for (const x of r.bytes) bin += String.fromCharCode(x);
-    const { error } = await sb.functions.invoke('enviar-candidatura', { body: { para, assunto, texto, html, nome: dados.nome.trim(), arquivo: nomeArquivo(dados), pdf: btoa(bin) } });
+    const { error } = await sb.functions.invoke('enviar-candidatura', { body: { para, assunto, texto, html, nome: nomeProprio(), arquivo: nomeArquivo({ nome: nomeProprio() }), pdf: btoa(bin) } });
     if (error) throw error;
     flash(`Candidatura enviada para ${para}.`);
-  } catch (e) { console.error(e); flash('Não foi possível confirmar o envio. Confira os enviados do seu e-mail antes de tentar de novo.'); }
+  } catch (e) {
+    console.error(e);
+    const motivo = await e?.context?.json?.().then(j => j.erro, () => '');
+    flash(motivo ? `Não enviado: ${motivo}.` : 'Não foi possível confirmar o envio. Confira os enviados do seu e-mail antes de tentar de novo.');
+  }
   finally { b.disabled = false; b.textContent = 'ENVIAR COM CURRÍCULO'; }
 });
 
